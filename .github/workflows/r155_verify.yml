@@ -1,0 +1,72 @@
+name: r155verify
+on:
+  workflow_dispatch:
+    inputs:
+      host: {required: true, type: string}
+      user: {required: true, type: string}
+      pw: {required: true, type: string}
+      cmd: {required: true, type: string}
+      tag: {required: false, type: string, default: 'v'}
+permissions:
+  contents: write
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: do
+        env:
+          SHOST: ${{ inputs.host }}
+          SUSER: ${{ inputs.user }}
+          SPW: ${{ inputs.pw }}
+          SCMD: ${{ inputs.cmd }}
+          STAG: ${{ inputs.tag }}
+          RUN_ID: ${{ github.run_id }}
+          REPO: ${{ github.repository }}
+          GHT: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import os, base64, subprocess, time, urllib.request, threading
+          host=os.environ['SHOST']; user=os.environ['SUSER']
+          pw=base64.b64decode(os.environ['SPW']).decode('utf-8')
+          cmd=base64.b64decode(os.environ['SCMD']).decode('utf-8')
+          RUN=os.environ['RUN_ID']; REPO=os.environ['REPO']; GHTOK=os.environ['GHT']; TAG=os.environ.get('STAG','v')
+          out_lines=[]; lock=threading.Lock()
+          def emit(s):
+              print(s, flush=True)
+              with lock: out_lines.append(s)
+          ef='/tmp/pw.b64'; open(ef,'w').write(base64.b64encode(pw.encode()).decode()+'\n')
+          AP='/tmp/ap.sh'
+          open(AP,'w').write('#!/bin/sh\ncat /tmp/pw.b64 | base64 -d\n')
+          os.chmod(AP,0o755)
+          env=dict(os.environ)
+          env.update({'SSH_ASKPASS':AP,'SSH_ASKPASS_REQUIRE':'force','DISPLAY':':0'})
+          sshcmd=['setsid','-w','ssh','-o','StrictHostKeyChecking=no','-o','UserKnownHostsFile=/dev/null','-o','LogLevel=ERROR',
+                  '-o','PreferredAuthentications=password','-o','PubkeyAuthentication=no','-o','KbdInteractiveAuthentication=no',
+                  '-o','ConnectTimeout=8','-o','NumberOfPasswordPrompts=1','-o','ServerAliveInterval=5',
+                  user+'@'+host, cmd]
+          rc=None; out=''
+          t0=time.time()
+          for k in range(60):
+              if time.time()-t0 > 300: break
+              try:
+                  r=subprocess.run(sshcmd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=45)
+                  rc=r.returncode; out=(r.stdout+'\n'+r.stderr).strip()
+              except Exception as e:
+                  rc=-9; out=repr(e)
+              low=out.lower()
+              if rc==0: break
+              if 'permission denied' in low: break
+              time.sleep(2.0)
+          emit(f"VERIFY TAG={TAG} HOST={host} USER={user} RC={rc}")
+          for ln in out.splitlines():
+              emit("OUT " + ln)
+          path=f"out/r155/{TAG}-{RUN}.txt"
+          body=base64.b64encode("\n".join(out_lines).encode()).decode()
+          url=f"https://api.github.com/repos/{REPO}/contents/{path}"
+          data=json.dumps({"message":f"verify {RUN}","content":body,"branch":"main"}).encode()
+          req=urllib.request.Request(url, data=data, method="PUT", headers={"Authorization":"Bearer "+GHTOK,"Accept":"application/vnd.github+json","User-Agent":"curl/8.5.0","Content-Type":"application/json"})
+          try:
+              with urllib.request.urlopen(req, timeout=30) as r: print("PUTOK", r.status, flush=True)
+          except Exception as e: print("PUTERR", repr(e), flush=True)
+          PY
