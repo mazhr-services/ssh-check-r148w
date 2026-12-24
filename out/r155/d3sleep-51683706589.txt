@@ -1,0 +1,3 @@
+   0.00 START host=76.13.167.31 mode=sleep
+  40.30 RND1 after_sleep banner=Not allowed at this time/
+ 132.58 RND1 waitgood ok=False wait=92.3
