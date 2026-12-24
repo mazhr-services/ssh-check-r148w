@@ -1,0 +1,2 @@
+   0.00 START host=76.13.167.31 mode=poll
+ 151.78 RND1 waitgood ok=False wait=151.8
