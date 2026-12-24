@@ -1,0 +1,6 @@
+   0.00 START host=76.13.167.31
+ 121.90 WAITGOOD1 ok=SSH-2.0-OpenSSH_10.0p2 Debian-7+deb13u4/ wait=121.9
+ 124.28 SSHTRY label=A n=4 rc=255 dt=0.4 presented=0 out=kex_exchange_identification: read: Connection reset by peer
+ 154.51 WATCH after4 states=NNNNNNNNNNNNN
+ 245.27 WAITGOOD2 ok=None wait=90.8
+ 335.71 WAITGOOD3 ok=None wait=90.4
