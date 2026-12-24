@@ -1,0 +1,85 @@
+name: r155diag3
+on:
+  workflow_dispatch:
+    inputs:
+      host: {required: true, type: string}
+      tag: {required: false, type: string, default: 'd3'}
+      mode: {required: false, type: string, default: 'poll'}
+permissions:
+  contents: write
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: do
+        env:
+          SHOST: ${{ inputs.host }}
+          STAG: ${{ inputs.tag }}
+          SMODE: ${{ inputs.mode }}
+          RUN_ID: ${{ github.run_id }}
+          REPO: ${{ github.repository }}
+          GHT: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import os, base64, socket, subprocess, time, json, urllib.request
+          host=os.environ['SHOST']; RUN=os.environ['RUN_ID']; REPO=os.environ['REPO']; GHTOK=os.environ['GHT']; TAG=os.environ.get('STAG','d3'); MODE=os.environ.get('SMODE','poll')
+          T0=time.time(); lines=[]
+          def em(s):
+              ln=f"{time.time()-T0:7.2f} {s}"
+              print(ln, flush=True); lines.append(ln)
+          def banner():
+              try:
+                  s=socket.create_connection((host,22),timeout=5); s.settimeout(2.0)
+                  d=b''
+                  try: d=s.recv(120)
+                  except Exception: pass
+                  s.close()
+                  return d.decode('latin-1','replace').replace('\r','').replace('\n','/').strip()[:70]
+              except Exception as e:
+                  return 'ERR:'+repr(e)[:40]
+          def isgood(b): return b.startswith('SSH-')
+          def waitgood(maxwait, poll=3.0):
+              t=time.time()
+              while time.time()-t < maxwait:
+                  b=banner()
+                  if isgood(b): return b, time.time()-t
+                  time.sleep(poll)
+              return None, time.time()-t
+          def trypw(n, label):
+              pws=[('DiagThree%02d-%s' % (i,label)).encode() for i in range(n)]
+              ef='/tmp/pw.b64'; open(ef,'w').write('\n'.join(base64.b64encode(p).decode() for p in pws)+'\n')
+              AP='/tmp/ap.sh'; open(AP,'w').write('#!/bin/sh\nn=$(cat /tmp/n 2>/dev/null || echo 1)\nsed -n "${n}p" /tmp/pw.b64 | base64 -d\necho $((n+1)) > /tmp/n\n'); os.chmod(AP,0o755)
+              open('/tmp/n','w').write('1')
+              env=dict(os.environ); env.update({'SSH_ASKPASS':AP,'SSH_ASKPASS_REQUIRE':'force','DISPLAY':':0'})
+              t=time.time()
+              try:
+                  r=subprocess.run(['setsid','-w','ssh','-o','StrictHostKeyChecking=no','-o','UserKnownHostsFile=/dev/null','-o','LogLevel=ERROR',
+                     '-o','PreferredAuthentications=password','-o','PubkeyAuthentication=no','-o','KbdInteractiveAuthentication=no',
+                     '-o','ConnectTimeout=6','-o','NumberOfPasswordPrompts=%d'%n,'-o','ServerAliveInterval=5','root@'+host,'id'],
+                     env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+                  o=(r.stdout+'\n'+r.stderr).strip().replace('\n','|')[:200]
+                  pr=int(open('/tmp/n').read().strip())-1
+                  em(f"SSHTRY label={label} n={n} rc={r.returncode} dt={time.time()-t:.1f} presented={pr} out={o}")
+              except Exception as e:
+                  em(f"SSHTRY label={label} n={n} exc={repr(e)[:60]} dt={time.time()-t:.1f}")
+          em(f"START host={host} mode={MODE}")
+          for rnd in range(1,5):
+              if MODE=='sleep':
+                  time.sleep(40)
+                  b=banner(); em(f"RND{rnd} after_sleep banner={b}")
+                  if not isgood(b):
+                      b2,w=waitgood(90); em(f"RND{rnd} waitgood ok={bool(b2)} wait={w:.1f}")
+                      if not b2: break
+              else:
+                  b,w=waitgood(150); em(f"RND{rnd} waitgood ok={bool(b)} wait={w:.1f}")
+                  if not b: break
+              trypw(5, f"R{rnd}")
+          body=base64.b64encode("\n".join(lines).encode()).decode()
+          url=f"https://api.github.com/repos/{REPO}/contents/out/r155/{TAG}-{RUN}.txt"
+          data=json.dumps({"message":f"diag3 {RUN}","content":body,"branch":"main"}).encode()
+          req=urllib.request.Request(url, data=data, method="PUT", headers={"Authorization":"Bearer "+GHTOK,"Accept":"application/vnd.github+json","User-Agent":"curl/8.5.0","Content-Type":"application/json"})
+          try:
+              with urllib.request.urlopen(req, timeout=30) as r: print("PUTOK", r.status, flush=True)
+          except Exception as e: print("PUTERR", repr(e), flush=True)
+          PY
