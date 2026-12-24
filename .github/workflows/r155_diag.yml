@@ -1,0 +1,74 @@
+name: r155diag
+on:
+  workflow_dispatch:
+    inputs:
+      host: {required: true, type: string}
+      tag: {required: false, type: string, default: 'd'}
+permissions:
+  contents: write
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: do
+        env:
+          SHOST: ${{ inputs.host }}
+          STAG: ${{ inputs.tag }}
+          RUN_ID: ${{ github.run_id }}
+          REPO: ${{ github.repository }}
+          GHT: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import os, base64, socket, subprocess, time, json, urllib.request
+          host=os.environ['SHOST']; RUN=os.environ['RUN_ID']; REPO=os.environ['REPO']; GHTOK=os.environ['GHT']; TAG=os.environ.get('STAG','d')
+          T0=time.time(); lines=[]
+          def em(s):
+              ln=f"{time.time()-T0:7.2f} {s}"
+              print(ln, flush=True); lines.append(ln)
+          def banner():
+              try:
+                  s=socket.create_connection((host,22),timeout=5); s.settimeout(2.0)
+                  d=b''
+                  try: d=s.recv(120)
+                  except Exception: pass
+                  s.close()
+                  return d.decode('latin-1','replace').replace('\r','').replace('\n','/').strip()[:70]
+              except Exception as e:
+                  return 'ERR:'+repr(e)[:40]
+          def trypw(n):
+              ef='/tmp/pw.b64'; open(ef,'w').write(base64.b64encode(b'DiagWrong-'+str(n).encode()).decode()+'\n')
+              AP='/tmp/ap.sh'; open(AP,'w').write('#!/bin/sh\ncat /tmp/pw.b64 | base64 -d\n'); os.chmod(AP,0o755)
+              env=dict(os.environ); env.update({'SSH_ASKPASS':AP,'SSH_ASKPASS_REQUIRE':'force','DISPLAY':':0'})
+              t=time.time()
+              try:
+                  r=subprocess.run(['setsid','-w','ssh','-o','StrictHostKeyChecking=no','-o','UserKnownHostsFile=/dev/null','-o','LogLevel=ERROR',
+                     '-o','PreferredAuthentications=password','-o','PubkeyAuthentication=no','-o','KbdInteractiveAuthentication=no',
+                     '-o','ConnectTimeout=6','-o','NumberOfPasswordPrompts=1','-o','ServerAliveInterval=5','root@'+host,'id'],
+                     env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=40)
+                  o=(r.stdout+'\n'+r.stderr).strip().replace('\n','|')[:160]
+                  em(f"SSHTRY n={n} rc={r.returncode} dt={time.time()-t:.1f} out={o}")
+              except Exception as e:
+                  em(f"SSHTRY n={n} exc={repr(e)[:60]} dt={time.time()-t:.1f}")
+          em(f"START host={host}")
+          em("BAN0 "+banner())
+          em("BAN1 "+banner()); time.sleep(1); em("BAN2 "+banner())
+          trypw(1)
+          plan=[(40,2),(80,3),(120,4),(150,5),(180,6)]
+          next_ban=time.time(); pi=0
+          while time.time()-T0 < 210:
+              now=time.time()-T0
+              if pi < len(plan) and now >= plan[pi][0]:
+                  trypw(plan[pi][1]); pi+=1
+              if time.time() >= next_ban:
+                  em("BAN "+banner())
+                  next_ban=time.time()+5
+              time.sleep(0.5)
+          body=base64.b64encode("\n".join(lines).encode()).decode()
+          url=f"https://api.github.com/repos/{REPO}/contents/out/r155/{TAG}-{RUN}.txt"
+          data=json.dumps({"message":f"diag {RUN}","content":body,"branch":"main"}).encode()
+          req=urllib.request.Request(url, data=data, method="PUT", headers={"Authorization":"Bearer "+GHTOK,"Accept":"application/vnd.github+json","User-Agent":"curl/8.5.0","Content-Type":"application/json"})
+          try:
+              with urllib.request.urlopen(req, timeout=30) as r: print("PUTOK", r.status, flush=True)
+          except Exception as e: print("PUTERR", repr(e), flush=True)
+          PY
